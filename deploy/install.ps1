@@ -342,6 +342,7 @@ function Do-InstallOrUpdate([bool]$IsUpdate) {
     Write-Host ""
     $usePrebuilt = -not [string]::IsNullOrWhiteSpace($env:ANBO_PREBUILT_IMAGE)
     if ($usePrebuilt) {
+        $env:ANBO_IMAGE = $env:ANBO_PREBUILT_IMAGE
         Write-Info "开始使用预构建镜像启动容器 ($($env:ANBO_PREBUILT_IMAGE))..."
         $upArgs = @("up", "-d", "--no-build")
     } else {

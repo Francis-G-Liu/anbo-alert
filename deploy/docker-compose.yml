@@ -5,7 +5,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: anbo-alert:local
+    image: ${ANBO_IMAGE:-anbo-alert:local}
     container_name: anbo-alert
     restart: unless-stopped
     env_file:

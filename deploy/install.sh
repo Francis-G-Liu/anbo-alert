@@ -195,6 +195,7 @@ do_deploy() {
   probe_enabled="$(get_env_val ANBO_ENABLE_DOCKER_PROBE)"
   up_flag="--build"
   if [[ -n "${ANBO_PREBUILT_IMAGE:-}" ]]; then
+    export ANBO_IMAGE="$ANBO_PREBUILT_IMAGE"
     info "使用预构建镜像启动容器 (${ANBO_PREBUILT_IMAGE})..."
     up_flag="--no-build"
   fi
