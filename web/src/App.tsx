@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   Bell,
@@ -22,12 +22,12 @@ import type { DashboardSummary, SSEEvent, ServerMeta, User } from './lib/types'
 import { hasPerm } from './lib/types'
 import { ForcePasswordChange, LoginScreen } from './components/AuthGate'
 import { AccountModal } from './components/AccountModal'
-import { OverviewPage } from './pages/OverviewPage'
-import { MonitorsPage } from './pages/MonitorsPage'
-import { ClashPage } from './pages/ClashPage'
-import { IncidentsPage } from './pages/IncidentsPage'
-import { BarkPage } from './pages/BarkPage'
-import { AccessPage } from './pages/AccessPage'
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })))
+const MonitorsPage = lazy(() => import('./pages/MonitorsPage').then((m) => ({ default: m.MonitorsPage })))
+const ClashPage = lazy(() => import('./pages/ClashPage').then((m) => ({ default: m.ClashPage })))
+const IncidentsPage = lazy(() => import('./pages/IncidentsPage').then((m) => ({ default: m.IncidentsPage })))
+const BarkPage = lazy(() => import('./pages/BarkPage').then((m) => ({ default: m.BarkPage })))
+const AccessPage = lazy(() => import('./pages/AccessPage').then((m) => ({ default: m.AccessPage })))
 
 export type NavKey = 'overview' | 'monitors' | 'clash' | 'incidents' | 'bark' | 'access'
 
@@ -426,12 +426,21 @@ export default function App() {
 
         <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
           <div className="animate-fade-up mx-auto max-w-[1440px]">
-            {nav === 'overview' && <OverviewPage onNavigate={setNav} liveEvents={events} user={user} />}
-            {nav === 'monitors' && <MonitorsPage globalQuery={query} user={user} liveEvents={events} />}
-            {nav === 'clash' && <ClashPage user={user} liveEvents={events} />}
-            {nav === 'incidents' && <IncidentsPage user={user} liveEvents={events} />}
-            {nav === 'bark' && <BarkPage user={user} />}
-            {nav === 'access' && <AccessPage user={user} />}
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-20 text-xs" style={{ color: 'var(--ink-muted)' }}>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin text-emerald-400" />
+                  加载页面模块中...
+                </div>
+              }
+            >
+              {nav === 'overview' && <OverviewPage onNavigate={setNav} liveEvents={events} user={user} />}
+              {nav === 'monitors' && <MonitorsPage globalQuery={query} user={user} liveEvents={events} />}
+              {nav === 'clash' && <ClashPage user={user} liveEvents={events} />}
+              {nav === 'incidents' && <IncidentsPage user={user} liveEvents={events} />}
+              {nav === 'bark' && <BarkPage user={user} />}
+              {nav === 'access' && <AccessPage user={user} />}
+            </Suspense>
           </div>
         </main>
       </div>
