@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -290,14 +291,20 @@ func (s *Server) Router() http.Handler {
 						}
 					}
 				}
-				if _, err := os.Stat(indexFile); err == nil {
+				if rawHTML, err := os.ReadFile(indexFile); err == nil {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					w.Header().Set("Cache-Control", "no-cache")
-					http.ServeFile(w, r, indexFile)
+					if s.cfg.BasePath != "" {
+						bpJSON, _ := json.Marshal(s.cfg.BasePath)
+						inject := "<head><script>window.__ANBO_BASE_PATH__=" + string(bpJSON) + ";</script>"
+						rawHTML = []byte(strings.Replace(string(rawHTML), "<head>", inject, 1))
+					}
+					_, _ = w.Write(rawHTML)
 					return
 				}
 				http.NotFound(w, r)
 			})
-			return r
+			return s.wrapBasePath(r)
 		}
 	}
 
@@ -310,7 +317,33 @@ func (s *Server) Router() http.Handler {
 		http.NotFound(w, r)
 	})
 
-	return r
+	return s.wrapBasePath(r)
+}
+
+// wrapBasePath lets the server work cleanly under an optional URL prefix (e.g. /anbo),
+// whether the reverse proxy (like Tailscale Serve --set-path) strips the prefix or keeps it.
+func (s *Server) wrapBasePath(next http.Handler) http.Handler {
+	bp := s.cfg.BasePath
+	if bp == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == bp {
+			target := bp + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusPermanentRedirect)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, bp+"/") {
+			cloned := r.Clone(r.Context())
+			cloned.URL.Path = strings.TrimPrefix(r.URL.Path, bp)
+			next.ServeHTTP(w, cloned)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -335,6 +368,7 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 		"api_version":          "v1",
 		"self_registration":    false,
 		"public_base_url":      s.cfg.PublicBaseURL,
+		"base_path":            s.cfg.BasePath,
 		"icmp_available":       icmpAvail,
 		"icmp_reason":          icmpReason,
 		"docker_probe_enabled": s.cfg.EnableDockerProbe,

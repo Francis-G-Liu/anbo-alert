@@ -17,6 +17,7 @@ type Config struct {
 
 	ListenAddr    string
 	PublicBaseURL string
+	BasePath      string // optional URL path prefix (e.g. "/anbo" for Tailscale Serve --set-path /anbo)
 	StaticDir     string // optional built WebUI dist directory served as SPA fallback
 
 	DBPath          string
@@ -85,6 +86,7 @@ func Load() (*Config, error) {
 		Env:                    getEnv("ANBO_ENV", "production"),
 		ListenAddr:             getEnv("ANBO_LISTEN_ADDR", ":8080"),
 		PublicBaseURL:          strings.TrimRight(getEnv("ANBO_PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
+		BasePath:               normalizeBasePath(getEnv("ANBO_BASE_PATH", "")),
 		StaticDir:              getEnv("ANBO_STATIC_DIR", ""),
 		DataDir:                dataDir,
 		DBPath:                 dbPath,
@@ -179,6 +181,17 @@ func getDuration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return d
+}
+
+func normalizeBasePath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || s == "/" {
+		return ""
+	}
+	if !strings.HasPrefix(s, "/") {
+		s = "/" + s
+	}
+	return strings.TrimRight(s, "/")
 }
 
 func parseCSV(raw string) []string {

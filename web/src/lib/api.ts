@@ -59,6 +59,22 @@ export function setOnAuthExpired(fn: (() => void) | null) {
   onAuthExpired = fn
 }
 
+declare global {
+  interface Window {
+    __ANBO_BASE_PATH__?: string
+  }
+}
+
+export const BASE_PATH = (() => {
+  const raw = typeof window !== 'undefined' ? (window.__ANBO_BASE_PATH__ || '') : ''
+  return raw.replace(/\/+$/, '')
+})()
+
+export function withBasePath(path: string): string {
+  if (!BASE_PATH || path.startsWith('http://') || path.startsWith('https://')) return path
+  return `${BASE_PATH}${path.startsWith('/') ? path : `/${path}`}`
+}
+
 async function rawFetch(path: string, init?: RequestInit, skipAuth = false): Promise<Response> {
   const headers = new Headers(init?.headers || {})
   if (init?.body && !headers.has('Content-Type')) {
@@ -67,7 +83,7 @@ async function rawFetch(path: string, init?: RequestInit, skipAuth = false): Pro
   if (!skipAuth && accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`)
   }
-  return fetch(path, {
+  return fetch(withBasePath(path), {
     ...init,
     headers,
     credentials: 'include',

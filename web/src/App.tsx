@@ -17,7 +17,7 @@ import {
   Sun,
   X,
 } from 'lucide-react'
-import { api, getAccessToken, refreshSession, setOnAuthExpired } from './lib/api'
+import { api, getAccessToken, refreshSession, setOnAuthExpired, withBasePath } from './lib/api'
 import type { DashboardSummary, SSEEvent, ServerMeta, User } from './lib/types'
 import { hasPerm } from './lib/types'
 import { ForcePasswordChange, LoginScreen } from './components/AuthGate'
@@ -114,7 +114,7 @@ export default function App() {
       if (!token) return
       setSseState('connecting')
       const since = lastEventIdRef.current > 0 ? `&since_id=${lastEventIdRef.current}` : ''
-      es = new EventSource(`/api/v1/events/stream?access_token=${encodeURIComponent(token)}${since}`)
+      es = new EventSource(withBasePath(`/api/v1/events/stream?access_token=${encodeURIComponent(token)}${since}`))
       es.onopen = () => setSseState('connected')
       es.onerror = () => {
         setSseState('offline')

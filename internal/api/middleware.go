@@ -107,7 +107,7 @@ func extractBearerToken(r *http.Request) string {
 		return strings.TrimSpace(authz[7:])
 	}
 	// Allow query token ONLY for EventSource SSE streams where browsers cannot set Authorization header easily.
-	if r.URL.Path == "/api/v1/events/stream" {
+	if r.URL.Path == "/api/v1/events/stream" || strings.HasSuffix(r.URL.Path, "/api/v1/events/stream") {
 		if q := strings.TrimSpace(r.URL.Query().Get("access_token")); q != "" {
 			return q
 		}
@@ -238,7 +238,7 @@ func (s *Server) setRefreshCookie(w http.ResponseWriter, r *http.Request, token 
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cfg.CookieName,
 		Value:    token,
-		Path:     "/api/v1/auth",
+		Path:     s.cfg.BasePath + "/api/v1/auth",
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
@@ -257,7 +257,7 @@ func (s *Server) clearRefreshCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     s.cfg.CookieName,
 		Value:    "",
-		Path:     "/api/v1/auth",
+		Path:     s.cfg.BasePath + "/api/v1/auth",
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
