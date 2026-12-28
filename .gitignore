@@ -1,0 +1,29 @@
+# Secrets & runtime data (NEVER commit)
+.env
+deploy/.env
+*.key
+.master.key
+.jwt.secret
+*.db
+*.db-wal
+*.db-shm
+data/
+backups/
+deploy/backups/
+deploy/docker-compose.override.yml
+
+# Build artifacts
+bin/
+dist/
+web/dist/
+web/node_modules/
+*.exe
+anbo-alert
+anbo-server
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
