@@ -127,13 +127,21 @@ function Check-Docker {
         Write-Err "未检测到 docker 命令。请先安装并启动 Docker Desktop（启用 WSL2 后端）。"
         exit 1
     }
-    $null = & docker info 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $prevEAP = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $null = & docker info 2>$null
+        $dockerCode = $LASTEXITCODE
+        $composeVer = & docker compose version 2>$null
+        $composeCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEAP
+    }
+    if ($dockerCode -ne 0) {
         Write-Err "Docker Engine 未运行。请先打开 Docker Desktop 并等待左下角变为 Running。"
         exit 1
     }
-    $composeVer = & docker compose version 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    if ($composeCode -ne 0) {
         Write-Err "未检测到 docker compose 插件（Docker Compose v2）。请升级 Docker Desktop。"
         exit 1
     }
@@ -313,7 +321,13 @@ function Do-InstallOrUpdate([bool]$IsUpdate) {
 
     # Check port availability on fresh install (skip if our container is already bound).
     if (-not $IsUpdate) {
-        $existing = & docker ps --format "{{.Names}}" 2>$null | Where-Object { $_ -eq "anbo-alert" }
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $existing = & docker ps --format "{{.Names}}" 2>$null | Where-Object { $_ -eq "anbo-alert" }
+        } finally {
+            $ErrorActionPreference = $prevEAP
+        }
         if (-not $existing) {
             try {
                 $tcp = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $finalPort)
@@ -346,8 +360,15 @@ function Do-InstallOrUpdate([bool]$IsUpdate) {
     if ($ts.Running -and -not $SkipTailscaleServe -and $finalBindIP -eq "127.0.0.1") {
         $doServe = Prompt-YesNo "是否自动执行 'tailscale serve --bg http://127.0.0.1:$finalPort' 开启 Tailnet HTTPS 访问？" $true
         if ($doServe) {
-            $out = & tailscale serve --bg "http://127.0.0.1:$finalPort" 2>&1
-            if ($LASTEXITCODE -eq 0) {
+            $prevEAP = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $out = & tailscale serve --bg "http://127.0.0.1:$finalPort" 2>&1
+                $tsCode = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevEAP
+            }
+            if ($tsCode -eq 0) {
                 Write-Ok "Tailscale Serve HTTPS 已配置完成！"
             } else {
                 Write-Warn "Tailscale Serve 未能自动启用（请在 Tailscale 控制台开启 MagicDNS + HTTPS Certificates 后重试）："

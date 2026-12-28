@@ -75,8 +75,15 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Write-Err "未检测到 docker 命令。请先安装 Docker Desktop for Windows (WSL2 后端)。"
     return
 }
-$null = & docker info 2>&1
-if ($LASTEXITCODE -ne 0) {
+$prevEAP = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    $null = & docker info 2>$null
+    $dockerCode = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prevEAP
+}
+if ($dockerCode -ne 0) {
     Write-Err "Docker Engine 未运行。请先启动 Docker Desktop 并等待状态变为 Running。"
     return
 }
@@ -246,8 +253,15 @@ try {
     $overrideFile = Join-Path $InstallDir "deploy\docker-compose.override.yml"
     if ($Action -in @("install", "update") -and ($Mode -eq "image" -or $Mode -eq "auto")) {
         Write-Info "尝试拉取 GHCR 预构建镜像: $GhcrImage ..."
-        $null = & docker pull $GhcrImage 2>&1
-        if ($LASTEXITCODE -eq 0) {
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $null = & docker pull $GhcrImage 2>$null
+            $pullCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEAP
+        }
+        if ($pullCode -eq 0) {
             $usePrebuilt = $true
             $override = @"
 services:
