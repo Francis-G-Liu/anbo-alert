@@ -1,56 +1,63 @@
-﻿#Requires -Version 5.1
-<#
+﻿<#
 .SYNOPSIS
     Anbo Alert — 以 GitHub 为源的 Windows Docker 一键安装/更新脚本
-.DESCRIPTION
-    无需手动 git clone，直接从 GitHub 拉取源码（或 GHCR 预构建镜像）并在
-    Docker Desktop (WSL2) 中启动 Anbo Alert 单容器（Go 后端 + WebUI + Mihomo + SQLite）。
-    支持公开仓库、私有仓库（GITHUB_TOKEN）、自定义镜像加速前缀以及无 git 环境。
-.EXAMPLE
-    # 一行安装（PowerShell）：
-    irm https://raw.githubusercontent.com/Francis-G-Liu/anbo-alert/main/deploy/install-github.ps1 | iex
-
-    # 指定版本 / 加速 / 强制源码构建：
-    $env:ANBO_REF="v1.0.0"; $env:ANBO_MODE="source"
-    irm https://raw.githubusercontent.com/Francis-G-Liu/anbo-alert/v1.0.0/deploy/install-github.ps1 | iex
+    同时兼容 `irm ... | iex` (PowerShell 5.1/7+) 与 `powershell -File .\install-github.ps1`！
 #>
-[CmdletBinding()]
-param(
-    [string]$Repo = "",
-    [string]$Ref = "",
-    [string]$InstallDir = "",
-    [string]$Mirror = "",
-    [string]$Token = "",
-    [ValidateSet("", "auto", "image", "source")]
-    [string]$Mode = "",
-    [ValidateSet("", "install", "update", "status", "logs", "backup", "uninstall")]
-    [string]$Action = "",
-    [string]$BindIP = "",
-    [int]$Port = 0,
-    [string]$PublicURL = "",
-    [switch]$EnableDockerProbe,
-    [switch]$SkipTailscaleServe,
-    [switch]$Yes
-)
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+} catch {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+}
 
-# Defaults (can be passed via params OR env vars for `irm | iex`)
-$DefaultRepo = "Francis-G-Liu/anbo-alert"
-if (-not $Repo)       { $Repo       = if ($env:ANBO_REPO)        { $env:ANBO_REPO }        else { $DefaultRepo } }
-if (-not $Ref)        { $Ref        = if ($env:ANBO_REF)         { $env:ANBO_REF }         else { "main" } }
-if (-not $InstallDir) { $InstallDir = if ($env:ANBO_INSTALL_DIR) { $env:ANBO_INSTALL_DIR } else { Join-Path $env:USERPROFILE "anbo-alert" } }
-if (-not $Mirror)     { $Mirror     = if ($env:ANBO_MIRROR)      { $env:ANBO_MIRROR }      else { "" } }
-if (-not $Token)      { $Token      = if ($env:GITHUB_TOKEN)     { $env:GITHUB_TOKEN }     else { "" } }
-if (-not $Mode)       { $Mode       = if ($env:ANBO_MODE)        { $env:ANBO_MODE.ToLower() } else { "auto" } }
-if (-not $Action)     { $Action     = if ($env:ANBO_ACTION)      { $env:ANBO_ACTION.ToLower() } else { "install" } }
-if (-not $Yes -and ($env:ANBO_YES -in @("1", "true", "TRUE", "yes"))) { $Yes = $true }
-if (-not $EnableDockerProbe -and ($env:ANBO_ENABLE_DOCKER_PROBE -in @("1", "true", "TRUE"))) { $EnableDockerProbe = $true }
-if (-not $SkipTailscaleServe -and ($env:ANBO_SKIP_TAILSCALE -in @("1", "true", "TRUE"))) { $SkipTailscaleServe = $true }
-if (-not $BindIP -and $env:ANBO_BIND_IP) { $BindIP = $env:ANBO_BIND_IP }
-if ($Port -eq 0 -and $env:ANBO_PORT)     { $Port = [int]$env:ANBO_PORT }
-if (-not $PublicURL -and $env:ANBO_PUBLIC_BASE_URL) { $PublicURL = $env:ANBO_PUBLIC_BASE_URL }
+# Parse optional -Key Value switches when executed as a file (safe under `iex` too)
+$CliArgs = @{}
+if ($args -and $args.Count -gt 0) {
+    $i = 0
+    while ($i -lt $args.Count) {
+        $tok = "$($args[$i])"
+        if ($tok.StartsWith("-")) {
+            $k = $tok.TrimStart("-").ToLower()
+            if ($k -in @("enabledockerprobe", "skiptailscaleserve", "yes")) {
+                $CliArgs[$k] = $true
+                $i++
+            } elseif ($i + 1 -lt $args.Count) {
+                $CliArgs[$k] = "$($args[$i + 1])"
+                $i += 2
+            } else {
+                $i++
+            }
+        } else {
+            $i++
+        }
+    }
+}
+
+function Get-Opt([string]$CliKey, [string]$EnvKey, [string]$Default) {
+    if ($CliArgs.ContainsKey($CliKey) -and "$($CliArgs[$CliKey])" -ne "") { return "$($CliArgs[$CliKey])" }
+    $ev = [Environment]::GetEnvironmentVariable($EnvKey)
+    if ($ev) { return $ev }
+    return $Default
+}
+
+$Repo               = Get-Opt "repo"       "ANBO_REPO"            "Francis-G-Liu/anbo-alert"
+$Ref                = Get-Opt "ref"        "ANBO_REF"             "main"
+$InstallDir         = Get-Opt "installdir" "ANBO_INSTALL_DIR"     (Join-Path $env:USERPROFILE "anbo-alert")
+$Mirror             = Get-Opt "mirror"     "ANBO_MIRROR"          ""
+$Token              = Get-Opt "token"      "GITHUB_TOKEN"         ""
+$Mode               = (Get-Opt "mode"      "ANBO_MODE"            "auto").ToLower()
+$Action             = (Get-Opt "action"    "ANBO_ACTION"          "install").ToLower()
+$BindIP             = Get-Opt "bindip"     "ANBO_BIND_IP"         ""
+$PortStr            = Get-Opt "port"       "ANBO_PORT"            "0"
+$Port               = [int]$PortStr
+$PublicURL          = Get-Opt "publicurl"  "ANBO_PUBLIC_BASE_URL" ""
+$ProxyURL           = Get-Opt "proxy"      "HTTPS_PROXY"          ""
+if (-not $ProxyURL) { $ProxyURL = $env:HTTP_PROXY }
+$Yes                = ($CliArgs.ContainsKey("yes")) -or ($env:ANBO_YES -in @("1", "true", "TRUE", "yes"))
+$EnableDockerProbe  = ($CliArgs.ContainsKey("enabledockerprobe")) -or ($env:ANBO_ENABLE_DOCKER_PROBE -in @("1", "true", "TRUE"))
+$SkipTailscaleServe = ($CliArgs.ContainsKey("skiptailscaleserve")) -or ($env:ANBO_SKIP_TAILSCALE -in @("1", "true", "TRUE"))
 
 function Write-Info([string]$Msg) { Write-Host "[INFO] $Msg" -ForegroundColor Gray }
 function Write-Ok([string]$Msg)   { Write-Host "[ OK ] $Msg" -ForegroundColor Green }
@@ -63,57 +70,77 @@ Write-Host "   Anbo Alert — GitHub 源 Docker 一键安装器 (Windows)" -Fore
 Write-Host "==================================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# 1. Verify Docker Desktop first
+# 1. Verify Docker Desktop
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Write-Err "未检测到 docker 命令。请先安装 Docker Desktop for Windows (WSL2 后端)。"
-    exit 1
+    return
 }
 $null = & docker info 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Err "Docker Engine 未运行。请先启动 Docker Desktop 并等待状态变为 Running。"
-    exit 1
+    return
 }
 Write-Ok "Docker Engine 就绪"
 
-# 2. Ensure GitHub repo slug is specified
+# 2. Ensure repo slug is valid
 if (-not $Repo -or $Repo -notmatch '^[^/\s]+/[^/\s]+$') {
     if ($Yes) {
         Write-Err "请通过 -Repo 或环境变量 ANBO_REPO 指定 GitHub 仓库（格式: owner/repo）。"
-        exit 1
+        return
     }
     $Repo = (Read-Host "请输入 GitHub 仓库（格式: owner/repo）").Trim()
     if ($Repo -notmatch '^[^/\s]+/[^/\s]+$') {
-        Write-Err "仓库格式无效: $Repo（示例: yourname/anbo-alert）"
-        exit 1
+        Write-Err "仓库格式无效: $Repo"
+        return
     }
 }
 $RepoLower = $Repo.ToLower()
-$GhcrImage = "ghcr.io/$RepoLower`:$(if ($Ref -eq 'main' -or $Ref -eq 'master') { 'latest' } else { $Ref })"
+$ImgTag = if ($Ref -eq "main" -or $Ref -eq "master") { "latest" } else { $Ref }
+$GhcrImage = "ghcr.io/$RepoLower`:$ImgTag"
 Write-Info "仓库: https://github.com/$Repo (ref: $Ref)"
 Write-Info "目录: $InstallDir"
 Write-Info "模式: $Mode (优先 GHCR 镜像: $GhcrImage)"
+if ($ProxyURL) { Write-Info "代理: $ProxyURL" }
+if ($Mirror)   { Write-Info "加速: $Mirror" }
 
-# 3. Preserve existing deploy/.env if present
+# 3. Preserve existing deploy/.env
 $EnvBackup = $null
 $ExistingEnv = Join-Path $InstallDir "deploy\.env"
 if (Test-Path $ExistingEnv) {
     $EnvBackup = [System.IO.Path]::GetTempFileName()
     Copy-Item -Force $ExistingEnv $EnvBackup
-    Write-Info "已临时备份现有 deploy\.env（确保 ANBO_MASTER_KEY 与数据密钥不会丢失）"
+    Write-Info "已临时备份现有 deploy\.env（确保主密钥不会丢失）"
 }
 
 function Build-MirrorURL([string]$Url) {
     if ([string]::IsNullOrWhiteSpace($Mirror)) { return $Url }
-    $m = $Mirror.TrimEnd("/") + "/"
-    return $m + $Url
+    return ($Mirror.TrimEnd("/") + "/" + $Url)
 }
 
-function Get-GitHubHeaders {
-    $h = @{ "User-Agent" = "anbo-alert-installer/1.0" }
-    if ($Token) {
-        $h["Authorization"] = "Bearer $Token"
+function Download-File([string]$Url, [string]$OutFile) {
+    # Prefer Windows built-in curl.exe (native TLS 1.2/1.3 + honors HTTPS_PROXY cleanly!)
+    $curlExe = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curlExe) {
+        $cArgs = @("-fsSL", "--retry", "2", "--connect-timeout", "15", "-A", "anbo-alert-installer/1.0")
+        if ($ProxyURL) { $cArgs += @("-x", $ProxyURL) }
+        if ($Token)    { $cArgs += @("-H", "Authorization: Bearer $Token") }
+        $cArgs += @("-o", $OutFile, $Url)
+        & $curlExe.Source @cArgs
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $OutFile) -and (Get-Item $OutFile).Length -gt 0) {
+            return
+        }
+        Write-Warn "curl.exe 下载失败 (exit=$LASTEXITCODE)，尝试使用 Invoke-WebRequest..."
     }
-    return $h
+
+    $iwrArgs = @{
+        Uri             = $Url
+        OutFile         = $OutFile
+        UseBasicParsing = $true
+        Headers         = @{ "User-Agent" = "anbo-alert-installer/1.0" }
+    }
+    if ($Token)    { $iwrArgs["Headers"]["Authorization"] = "Bearer $Token" }
+    if ($ProxyURL) { $iwrArgs["Proxy"] = $ProxyURL }
+    Invoke-WebRequest @iwrArgs
 }
 
 function Sync-SourceFromGitHub {
@@ -128,14 +155,17 @@ function Sync-SourceFromGitHub {
         Push-Location $InstallDir
         try {
             & git fetch origin $Ref --depth 1
-            if ($LASTEXITCODE -ne 0) { throw "git fetch 失败" }
-            & git checkout -f FETCH_HEAD
-            if ($LASTEXITCODE -ne 0) { throw "git checkout 失败" }
+            if ($LASTEXITCODE -eq 0) {
+                & git checkout -f FETCH_HEAD
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Ok "源码已更新到 $Ref"
+                    return
+                }
+            }
         } finally {
             Pop-Location
         }
-        Write-Ok "源码已更新到 $Ref"
-        return
+        Write-Warn "git 更新失败，自动回退为 GitHub ZIP 归档下载..."
     }
 
     if ($hasGit -and -not (Test-Path $InstallDir) -and [string]::IsNullOrWhiteSpace($Mirror)) {
@@ -147,7 +177,6 @@ function Sync-SourceFromGitHub {
         }
         & git clone --depth 1 --branch $Ref $cloneUrl $InstallDir
         if ($LASTEXITCODE -eq 0) {
-            # Strip token from git remote config so it isn't stored plaintext on disk
             if ($Token) {
                 Push-Location $InstallDir
                 try { & git remote set-url origin "https://github.com/$Repo.git" | Out-Null } finally { Pop-Location }
@@ -158,17 +187,27 @@ function Sync-SourceFromGitHub {
         Write-Warn "git clone 失败，自动回退为 GitHub ZIP 归档下载..."
     }
 
-    # Zero-git fallback: GitHub API/Archive ZIP download
+    # Zero-git fallback: GitHub archive ZIP (honors proxy + mirror + TLS 1.2/1.3 via curl.exe!)
     $zipFile = Join-Path $env:TEMP ("anbo-alert-" + [Guid]::NewGuid().ToString("N") + ".zip")
     $extractDir = Join-Path $env:TEMP ("anbo-alert-ext-" + [Guid]::NewGuid().ToString("N"))
     try {
         $archiveUrl = if ($Token) {
             "https://api.github.com/repos/$Repo/zipball/$Ref"
         } else {
-            Build-MirrorURL "https://github.com/$Repo/archive/$Ref.zip"
+            Build-MirrorURL "https://github.com/$Repo/archive/refs/heads/$Ref.zip"
         }
         Write-Info "下载 GitHub 归档: $archiveUrl"
-        Invoke-WebRequest -Uri $archiveUrl -Headers (Get-GitHubHeaders) -OutFile $zipFile -UseBasicParsing
+        try {
+            Download-File -Url $archiveUrl -OutFile $zipFile
+        } catch {
+            if (-not $Token) {
+                $tagUrl = Build-MirrorURL "https://github.com/$Repo/archive/$Ref.zip"
+                Write-Warn "主地址失败，尝试备用地址: $tagUrl"
+                Download-File -Url $tagUrl -OutFile $zipFile
+            } else {
+                throw
+            }
+        }
         New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
         Expand-Archive -Path $zipFile -DestinationPath $extractDir -Force
         $topDir = Get-ChildItem -Path $extractDir -Directory | Select-Object -First 1
@@ -194,21 +233,19 @@ try {
         Sync-SourceFromGitHub
     } elseif (-not (Test-Path $InstallDir)) {
         Write-Err "安装目录不存在: $InstallDir（请先执行 install）"
-        exit 1
+        return
     }
 
-    # Restore backed-up deploy/.env
     if ($EnvBackup -and (Test-Path $EnvBackup)) {
         New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir "deploy") | Out-Null
         Copy-Item -Force $EnvBackup $ExistingEnv
         Write-Ok "已恢复现有 deploy\.env"
     }
 
-    # Optional GHCR prebuilt image mode (skip local Go/Node compilation!)
     $usePrebuilt = $false
     $overrideFile = Join-Path $InstallDir "deploy\docker-compose.override.yml"
     if ($Action -in @("install", "update") -and ($Mode -eq "image" -or $Mode -eq "auto")) {
-        Write-Info "尝试拉取 GitHub Container Registry 预构建镜像: $GhcrImage ..."
+        Write-Info "尝试拉取 GHCR 预构建镜像: $GhcrImage ..."
         $null = & docker pull $GhcrImage 2>&1
         if ($LASTEXITCODE -eq 0) {
             $usePrebuilt = $true
@@ -222,8 +259,8 @@ services:
             [System.IO.File]::WriteAllText($overrideFile, $override, $utf8NoBom)
             Write-Ok "已拉取预构建镜像 $GhcrImage（跳过源码编译！）"
         } elseif ($Mode -eq "image") {
-            Write-Err "拉取预构建镜像 $GhcrImage 失败。若仓库尚未发布 GHCR 镜像，请改用 -Mode source。"
-            exit 1
+            Write-Err "拉取预构建镜像 $GhcrImage 失败。若仓库尚未发布 GHCR 镜像，请改用 ANBO_MODE=source。"
+            return
         } else {
             Write-Warn "未找到预构建镜像 $GhcrImage，自动回退为源码 docker compose build..."
             if (Test-Path $overrideFile) { Remove-Item -Force $overrideFile }
@@ -232,11 +269,10 @@ services:
         Remove-Item -Force $overrideFile
     }
 
-    # Hand off to deploy/install.ps1 to manage .env secrets, Docker Compose, healthcheck & Tailscale Serve
     $innerScript = Join-Path $InstallDir "deploy\install.ps1"
     if (-not (Test-Path $innerScript)) {
         Write-Err "未找到 $innerScript，请检查仓库分支/目录结构。"
-        exit 1
+        return
     }
 
     $passArgs = @{ Action = $Action }
@@ -247,7 +283,6 @@ services:
     if ($SkipTailscaleServe) { $passArgs["SkipTailscaleServe"] = $true }
     if ($Yes)                { $passArgs["Yes"] = $true }
 
-    # Avoid unnecessary `--build` when GHCR prebuilt image is already pulled
     if ($usePrebuilt -and $Action -in @("install", "update")) {
         $env:ANBO_PREBUILT_IMAGE = $GhcrImage
         Write-Info "使用预构建镜像启动容器..."
