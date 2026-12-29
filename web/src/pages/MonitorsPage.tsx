@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   Eye,
@@ -55,19 +56,18 @@ import type {
   User,
 } from '../lib/types'
 import { formatRelativeTime, hasPerm } from '../lib/types'
+import {
+  CATEGORY_LABELS_ZH,
+  QUICK_PROTOCOLS,
+  getFieldMeta,
+  getOptionLabel,
+  getProtocolMeta,
+  shouldShowField,
+  translateUnavailableReason,
+} from '../lib/probeLabels'
 
 type StatusFilter = 'all' | 'up' | 'degraded' | 'down' | 'maintenance' | 'paused' | 'pending'
 type MetricsRange = '1h' | '6h' | '24h' | '7d' | '30d' | '90d'
-
-const CATEGORY_LABELS: Record<string, string> = {
-  web: 'Web & TLS',
-  network: '网络层 & DNS',
-  rpc_mail: 'RPC / 邮件 / 远程',
-  database: '数据库与缓存',
-  infra: '基础设施',
-  passive: '被动心跳',
-  proxy: 'Clash / Mihomo 代理',
-}
 
 const ACCESS_META: Record<AccessLevel, { label: string; color: string; bg: string }> = {
   '': { label: '无', color: 'var(--ink-muted)', bg: 'rgba(148,163,184,0.1)' },
@@ -181,6 +181,7 @@ function serializeConfigDraft(
 
   for (const [key, prop] of Object.entries(props)) {
     const raw = draft[key]
+    const label = getFieldMeta(cap.type, key, prop.description).label
     if (prop.type === 'boolean') {
       out[key] = Boolean(raw)
       continue
@@ -188,17 +189,17 @@ function serializeConfigDraft(
     if (prop.type === 'object') {
       const str = String(raw ?? '').trim()
       if (!str) {
-        if (required.has(key)) return { config: {}, error: `字段「${key}」为必填 JSON 对象` }
+        if (required.has(key)) return { config: {}, error: `「${label}」为必填 JSON 对象` }
         continue
       }
       try {
         const parsed = JSON.parse(str)
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return { config: {}, error: `字段「${key}」必须是有效的 JSON 对象 {}` }
+          return { config: {}, error: `「${label}」必须是有效的 JSON 对象 {}` }
         }
         out[key] = parsed
       } catch {
-        return { config: {}, error: `字段「${key}」JSON 格式有误` }
+        return { config: {}, error: `「${label}」JSON 格式有误` }
       }
       continue
     }
@@ -211,7 +212,7 @@ function serializeConfigDraft(
             .filter(Boolean)
         : []
       if (items.length === 0) {
-        if (required.has(key)) return { config: {}, error: `字段「${key}」至少填写一项` }
+        if (required.has(key)) return { config: {}, error: `「${label}」至少填写一项` }
         continue
       }
       out[key] = items
@@ -220,19 +221,19 @@ function serializeConfigDraft(
     if (prop.type === 'integer' || prop.type === 'number') {
       const str = String(raw ?? '').trim()
       if (!str) {
-        if (required.has(key)) return { config: {}, error: `字段「${key}」为必填数字` }
+        if (required.has(key)) return { config: {}, error: `「${label}」为必填数字` }
         continue
       }
       const num = prop.type === 'integer' ? parseInt(str, 10) : parseFloat(str)
       if (Number.isNaN(num)) {
-        return { config: {}, error: `字段「${key}」必须是合法数字` }
+        return { config: {}, error: `「${label}」必须是合法数字` }
       }
       out[key] = num
       continue
     }
     const str = String(raw ?? '').trim()
     if (!str) {
-      if (required.has(key)) return { config: {}, error: `字段「${key}」为必填项` }
+      if (required.has(key)) return { config: {}, error: `「${label}」为必填项` }
       continue
     }
     out[key] = str
@@ -365,6 +366,8 @@ export function MonitorsPage({
   const [monShared, setMonShared] = useState(false)
   const [configDraft, setConfigDraft] = useState<Record<string, any>>({})
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({})
+  const [showAllProtocols, setShowAllProtocols] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [savingMonitor, setSavingMonitor] = useState(false)
 
   const lastCheckedEventIdRef = useRef<number>(0)
@@ -808,6 +811,8 @@ export function MonitorsPage({
     setMonEnabled(true)
     setMonShared(false)
     setRevealedSecrets({})
+    setShowAllProtocols(false)
+    setShowAdvanced(false)
     setConfigDraft(initialCap ? buildInitialConfigDraft(initialCap) : {})
     setMonitorModalOpen(true)
   }
@@ -832,6 +837,8 @@ export function MonitorsPage({
     setMonEnabled(m.enabled)
     setMonShared(m.shared)
     setRevealedSecrets({})
+    setShowAllProtocols(false)
+    setShowAdvanced(false)
     setConfigDraft(cap ? buildInitialConfigDraft(cap, m.config) : { ...m.config })
     setMonitorModalOpen(true)
   }
@@ -2105,161 +2112,312 @@ export function MonitorsPage({
         </div>
       )}
 
-      {/* Create / Edit Monitor Modal — dynamically driven by /api/v1/probes/catalog */}
-      {monitorModalOpen && selectedCapability && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={() => setMonitorModalOpen(false)} />
-          <form
-            onSubmit={handleSubmitMonitor}
-            className="animate-fade-up relative z-10 flex max-h-[90vh] w-full max-w-[820px] flex-col overflow-hidden rounded-2xl"
-            style={{
-              background: 'var(--bg-surface)',
-              border: '1px solid var(--border-strong)',
-              boxShadow: '0 24px 64px -20px rgba(0,0,0,0.6)',
-            }}
-          >
-            <div className="hairline-b flex items-center justify-between px-5 py-4">
-              <div>
-                <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-                  {editingMonitor ? `编辑监控项 · ${editingMonitor.name}` : '新增监控项'}
-                </h3>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  动态加载服务端协议目录，共 {catalog.length} 种原生与代理探针
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMonitorModalOpen(false)}
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--ink-secondary)' }}
+      {/* Create / Edit Monitor Modal — simplified Chinese UI with progressive disclosure */}
+      {monitorModalOpen && selectedCapability && (() => {
+        const protoMeta = getProtocolMeta(selectedCapability.type, selectedCapability.name, selectedCapability.description)
+        const allProps = Object.entries((selectedCapability.config_schema?.properties || {}) as Record<string, SchemaProperty>)
+        const requiredSet = new Set(selectedCapability.config_schema?.required || [])
+        const basicKeySet = new Set(protoMeta.basicFields)
+
+        const visibleProps = allProps.filter(([key]) => shouldShowField(monType, key, configDraft))
+        const basicProps = visibleProps.filter(([key]) => basicKeySet.has(key) || requiredSet.has(key))
+        const advancedProps = visibleProps.filter(([key]) => !basicKeySet.has(key) && !requiredSet.has(key))
+
+        const quickCaps = QUICK_PROTOCOLS.map((t) => catalogByType.get(t)).filter(Boolean) as ProbeCapability[]
+        const isCustomSelected = !QUICK_PROTOCOLS.includes(monType as (typeof QUICK_PROTOCOLS)[number])
+
+        const renderField = ([key, prop]: [string, SchemaProperty]) => {
+          const isReq = requiredSet.has(key)
+          const meta = getFieldMeta(monType, key, prop.description)
+          const val = configDraft[key]
+          const labelText = `${meta.label}${isReq ? ' *' : ''}`
+
+          if (prop.type === 'boolean') {
+            const checked = Boolean(val)
+            return (
+              <div
+                key={`${monType}-${key}`}
+                className="flex items-center justify-between gap-3 rounded-lg px-3 py-2"
+                style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
               >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-              {/* Basic Fields */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                    监控名称 *
-                  </span>
-                  <input
-                    required
-                    value={monName}
-                    onChange={(e) => setMonName(e.target.value)}
-                    placeholder={`例如：${monType.toUpperCase()} 健康探针`}
-                    className="w-full rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
-                    style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                <div className="min-w-0">
+                  <div className="text-xs font-medium" style={{ color: 'var(--ink-primary)' }}>
+                    {labelText}
+                  </div>
+                  {meta.hint && (
+                    <div className="mt-0.5 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                      {meta.hint}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={checked}
+                  onClick={() => setConfigDraft((prev) => ({ ...prev, [key]: !checked }))}
+                  className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition"
+                  style={{ background: checked ? 'var(--accent)' : 'var(--border-strong)' }}
+                >
+                  <span
+                    className="inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform"
+                    style={{ transform: checked ? 'translateX(19px)' : 'translateX(3px)' }}
                   />
-                </label>
+                </button>
+              </div>
+            )
+          }
 
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                    归属节点
-                  </span>
-                  <select
-                    value={monNodeId}
-                    onChange={(e) => setMonNodeId(e.target.value)}
-                    className="w-full cursor-pointer rounded-lg px-3 py-2 text-xs outline-none"
-                    style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                  >
-                    <option value="">不挂载节点</option>
-                    {nodes.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.name} {n.host ? `(${n.host})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+          if (prop.type === 'object') {
+            return (
+              <label key={`${monType}-${key}`} className="block sm:col-span-2">
+                <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                  {labelText}
+                  {meta.hint && (
+                    <span className="ml-1.5 text-[10px] font-normal" style={{ color: 'var(--ink-muted)' }}>
+                      {meta.hint}
+                    </span>
+                  )}
+                </span>
+                <textarea
+                  rows={3}
+                  value={String(val ?? '')}
+                  onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                  placeholder={meta.placeholder || '{\n  "key": "value"\n}'}
+                  className="font-mono-num w-full rounded-lg px-3 py-2 text-[11px] outline-none focus:border-[var(--accent)]"
+                  style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                />
+              </label>
+            )
+          }
 
-                <label className="block">
-                  <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                    归属分组
+          if (prop.type === 'array') {
+            return (
+              <label key={`${monType}-${key}`} className="block sm:col-span-2">
+                <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                  {labelText}
+                  {meta.hint && (
+                    <span className="ml-1.5 text-[10px] font-normal" style={{ color: 'var(--ink-muted)' }}>
+                      {meta.hint}
+                    </span>
+                  )}
+                </span>
+                <input
+                  value={String(val ?? '')}
+                  onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                  placeholder={meta.placeholder || '多个用逗号分隔'}
+                  className="w-full rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                />
+              </label>
+            )
+          }
+
+          if (Array.isArray(prop.enum) && prop.enum.length > 0) {
+            return (
+              <label key={`${monType}-${key}`} className="block">
+                <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                  {labelText}
+                </span>
+                <select
+                  value={String(val ?? prop.default ?? prop.enum[0])}
+                  onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                  className="w-full cursor-pointer rounded-lg px-3 py-2 text-xs outline-none"
+                  style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                >
+                  {prop.enum.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {getOptionLabel(meta, opt)}
+                    </option>
+                  ))}
+                </select>
+                {meta.hint && (
+                  <span className="mt-0.5 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                    {meta.hint}
                   </span>
-                  <select
-                    value={monGroupId}
-                    onChange={(e) => setMonGroupId(e.target.value)}
-                    className="w-full cursor-pointer rounded-lg px-3 py-2 text-xs outline-none"
-                    style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                )}
+              </label>
+            )
+          }
+
+          const isNum = prop.type === 'integer' || prop.type === 'number'
+          const isSec = !isNum && isSecretKey(key)
+          const revealed = Boolean(revealedSecrets[key])
+          const isWide = Boolean(meta.wide || key === 'url' || key === 'dsn' || key === 'uri' || key === 'proxy_uri' || key === 'body')
+
+          return (
+            <label key={`${monType}-${key}`} className={`block ${isWide ? 'sm:col-span-2' : ''}`}>
+              <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                {labelText}
+              </span>
+              <div className="relative flex items-center">
+                <input
+                  type={isNum ? 'number' : isSec && !revealed ? 'password' : 'text'}
+                  step={prop.type === 'number' ? 'any' : undefined}
+                  value={String(val ?? '')}
+                  onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
+                  placeholder={
+                    editingMonitor && isSec
+                      ? '留空或保持不变则沿用原密码'
+                      : meta.placeholder || (prop.default !== undefined && prop.default !== '' ? String(prop.default) : '')
+                  }
+                  className={`w-full rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--accent)] ${isSec ? 'pr-9' : ''}`}
+                  style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                />
+                {isSec && (
+                  <button
+                    type="button"
+                    onClick={() => setRevealedSecrets((prev) => ({ ...prev, [key]: !revealed }))}
+                    className="absolute right-2 cursor-pointer p-1"
+                    style={{ color: 'var(--ink-muted)' }}
                   >
-                    <option value="">不分组</option>
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                )}
+              </div>
+              {meta.hint && (
+                <span className="mt-0.5 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                  {meta.hint}
+                </span>
+              )}
+            </label>
+          )
+        }
+
+        const timeoutSec = Math.round((parseInt(monTimeout, 10) || 10000) / 1000)
+        const summaryText = `每 ${parseInt(monInterval, 10) || 60} 秒 · 超时 ${timeoutSec} 秒 · 失败 ${parseInt(monMaxRetries, 10) || 3} 次告警`
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="fixed inset-0 bg-black/55 backdrop-blur-[2px]" onClick={() => setMonitorModalOpen(false)} />
+            <form
+              onSubmit={handleSubmitMonitor}
+              className="animate-fade-up relative z-10 flex max-h-[90vh] w-full max-w-[600px] flex-col overflow-hidden rounded-2xl"
+              style={{
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-strong)',
+                boxShadow: '0 24px 64px -20px rgba(0,0,0,0.6)',
+              }}
+            >
+              {/* Header */}
+              <div className="hairline-b flex items-center justify-between px-5 py-4">
+                <div>
+                  <h3 className="text-[15px] font-semibold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                    {editingMonitor ? `编辑监控 · ${editingMonitor.name}` : '新增监控'}
+                  </h3>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    {protoMeta.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMonitorModalOpen(false)}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--ink-secondary)' }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
 
-              {/* Protocol Picker (when creating) */}
-              {!editingMonitor && (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                      选择监控协议
-                    </span>
-                    <span
-                      className="font-mono-num rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                      style={{ background: 'var(--accent-soft)', color: 'var(--accent-ink)' }}
-                    >
-                      当前：{selectedCapability.name} · 共 {catalog.length} 种
-                    </span>
-                  </div>
-                  <div className="surface-elevated space-y-2.5 p-3.5">
-                    {catalogByCategory.map(([cat, caps]) => (
-                      <div key={cat}>
-                        <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
-                          {CATEGORY_LABELS[cat] || cat}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {caps.map((cap) => {
-                            const selected = monType === cap.type
-                            const restricted = !cap.available || Boolean(cap.requires_permission && !hasPerm(user, cap.requires_permission))
-                            return (
-                              <button
-                                key={cap.type}
-                                type="button"
-                                onClick={() => handleSelectProtocol(cap.type)}
-                                className="font-mono-num inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold tracking-wide transition"
-                                style={{
-                                  background: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                                  color: selected ? 'var(--accent-ink)' : restricted ? 'var(--ink-muted)' : 'var(--ink-secondary)',
-                                  border: `1px solid ${selected ? 'var(--accent)' : 'var(--border-subtle)'}`,
-                                  opacity: restricted && !selected ? 0.65 : 1,
-                                }}
-                                title={cap.unavailable_reason || cap.description}
-                              >
-                                {cap.type.toUpperCase().replace('_', ' ')}
-                                {!cap.available && <AlertTriangle className="h-3 w-3 text-amber-400" />}
-                              </button>
-                            )
-                          })}
-                        </div>
+              {/* Body */}
+              <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                {/* 1. Protocol selector (create mode only) */}
+                {!editingMonitor ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                        监控类型
+                      </span>
+                      {isCustomSelected && !showAllProtocols && (
+                        <span className="text-[11px]" style={{ color: 'var(--accent-ink)' }}>
+                          已选：{protoMeta.name}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {quickCaps.map((cap) => {
+                        const selected = monType === cap.type
+                        const pMeta = getProtocolMeta(cap.type, cap.name, cap.description)
+                        return (
+                          <button
+                            key={cap.type}
+                            type="button"
+                            onClick={() => handleSelectProtocol(cap.type)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                            style={{
+                              background: selected ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                              color: selected ? 'var(--accent-ink)' : 'var(--ink-secondary)',
+                              border: `1px solid ${selected ? 'var(--accent)' : 'var(--border-subtle)'}`,
+                            }}
+                          >
+                            {pMeta.shortLabel}
+                            {!cap.available && <AlertTriangle className="h-3 w-3 text-amber-400" />}
+                          </button>
+                        )
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => setShowAllProtocols((v) => !v)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs transition hover:bg-[var(--bg-hover)]"
+                        style={{
+                          color: 'var(--ink-muted)',
+                          border: '1px dashed var(--border-strong)',
+                        }}
+                      >
+                        {showAllProtocols ? '收起' : `更多 (${Math.max(catalog.length - quickCaps.length, 0)})`}
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showAllProtocols ? 'rotate-180' : ''}`} />
+                      </button>
+                    </div>
+
+                    {showAllProtocols && (
+                      <div className="surface-elevated space-y-2.5 p-3">
+                        {catalogByCategory.map(([cat, caps]) => (
+                          <div key={cat}>
+                            <div className="mb-1 text-[10px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                              {CATEGORY_LABELS_ZH[cat] || cat}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {caps.map((cap) => {
+                                const selected = monType === cap.type
+                                const pMeta = getProtocolMeta(cap.type, cap.name, cap.description)
+                                const restricted = !cap.available || Boolean(cap.requires_permission && !hasPerm(user, cap.requires_permission))
+                                return (
+                                  <button
+                                    key={cap.type}
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectProtocol(cap.type)
+                                      setShowAllProtocols(false)
+                                    }}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
+                                    style={{
+                                      background: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                                      color: selected ? 'var(--accent-ink)' : restricted ? 'var(--ink-muted)' : 'var(--ink-secondary)',
+                                      border: `1px solid ${selected ? 'var(--accent)' : 'var(--border-subtle)'}`,
+                                      opacity: restricted && !selected ? 0.6 : 1,
+                                    }}
+                                    title={pMeta.description}
+                                  >
+                                    {pMeta.shortLabel}
+                                    {!cap.available && <AlertTriangle className="h-3 w-3 text-amber-400" />}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                   </div>
-                </div>
-              )}
-
-              {/* Protocol description & unavailable/permission banner */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <ProtocolBadge type={selectedCapability.type} />
-                  <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                    {selectedCapability.name}
-                  </span>
-                  {selectedCapability.default_port ? (
-                    <span className="font-mono-num text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                      默认端口 {selectedCapability.default_port}
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <ProtocolBadge type={selectedCapability.type} />
+                    <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      {protoMeta.name}
                     </span>
-                  ) : null}
-                </div>
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-                  {selectedCapability.description}
-                </p>
+                  </div>
+                )}
 
+                {/* Unavailable / permission banner */}
                 {capUnavailable && (
                   <div
                     className="flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs"
@@ -2267,9 +2425,9 @@ export function MonitorsPage({
                   >
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                     <div>
-                      <div className="font-semibold">服务端当前不可用此探针</div>
+                      <div className="font-semibold">当前服务端暂不可用此类型</div>
                       <div className="mt-0.5 text-[11px] opacity-90">
-                        {selectedCapability.unavailable_reason || `需要环境变量 ${selectedCapability.requires_env || '开启对应策略'}`}
+                        {translateUnavailableReason(selectedCapability.unavailable_reason, selectedCapability.requires_env)}
                       </div>
                     </div>
                   </div>
@@ -2282,331 +2440,287 @@ export function MonitorsPage({
                   >
                     <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
                     <div>
-                      <div className="font-semibold">当前账号缺少所需权限</div>
+                      <div className="font-semibold">当前账号没有权限创建此类型</div>
                       <div className="mt-0.5 text-[11px] opacity-90">
-                        创建此协议监控需要权限：<code className="font-mono-num">{selectedCapability.requires_permission}</code>
+                        请联系管理员开通权限：<code className="font-mono-num">{selectedCapability.requires_permission}</code>
                       </div>
                     </div>
                   </div>
                 )}
-              </div>
 
-              {/* Dynamic config_schema.properties inputs */}
-              <div className="surface-elevated grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
-                {Object.entries((selectedCapability.config_schema?.properties || {}) as Record<string, SchemaProperty>).map(
-                  ([key, prop]) => {
-                    const isReq = (selectedCapability.config_schema?.required || []).includes(key)
-                    const val = configDraft[key]
-                    const labelText = `${key}${isReq ? ' *' : ''}`
-
-                    if (prop.type === 'boolean') {
-                      const checked = Boolean(val)
-                      return (
-                        <div
-                          key={`${monType}-${key}`}
-                          className="flex items-center justify-between gap-2 rounded-lg px-3 py-2"
-                          style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
-                        >
-                          <div className="min-w-0">
-                            <div className="font-mono-num text-[11px] font-medium" style={{ color: 'var(--ink-primary)' }}>
-                              {labelText}
-                            </div>
-                            {prop.description && (
-                              <div className="mt-0.5 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                                {prop.description}
-                              </div>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={checked}
-                            onClick={() => setConfigDraft((prev) => ({ ...prev, [key]: !checked }))}
-                            className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition"
-                            style={{ background: checked ? 'var(--accent)' : 'var(--border-strong)' }}
-                          >
-                            <span
-                              className="inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform"
-                              style={{ transform: checked ? 'translateX(19px)' : 'translateX(3px)' }}
-                            />
-                          </button>
-                        </div>
-                      )
-                    }
-
-                    if (prop.type === 'object') {
-                      return (
-                        <label key={`${monType}-${key}`} className="block sm:col-span-2">
-                          <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                            <code className="font-mono-num">{labelText}</code>{' '}
-                            <span className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                              JSON {prop.description ? `· ${prop.description}` : ''}
-                            </span>
-                          </span>
-                          <textarea
-                            rows={3}
-                            value={String(val ?? '')}
-                            onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
-                            placeholder={'{\n  "key": "value"\n}'}
-                            className="font-mono-num w-full rounded-lg px-3 py-2 text-[11px] outline-none focus:border-[var(--accent)]"
-                            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                          />
-                        </label>
-                      )
-                    }
-
-                    if (prop.type === 'array') {
-                      return (
-                        <label key={`${monType}-${key}`} className="block sm:col-span-2">
-                          <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                            <code className="font-mono-num">{labelText}</code>{' '}
-                            <span className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                              逗号分隔 {prop.description ? `· ${prop.description}` : ''}
-                            </span>
-                          </span>
-                          <input
-                            value={String(val ?? '')}
-                            onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
-                            placeholder="item1, item2"
-                            className="font-mono-num w-full rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
-                            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                          />
-                        </label>
-                      )
-                    }
-
-                    if (Array.isArray(prop.enum) && prop.enum.length > 0) {
-                      return (
-                        <label key={`${monType}-${key}`} className="block">
-                          <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                            <code className="font-mono-num">{labelText}</code>
-                          </span>
-                          <select
-                            value={String(val ?? prop.default ?? prop.enum[0])}
-                            onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
-                            className="font-mono-num w-full cursor-pointer rounded-lg px-3 py-2 text-xs outline-none"
-                            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                          >
-                            {prop.enum.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                          {prop.description && (
-                            <span className="mt-0.5 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                              {prop.description}
-                            </span>
-                          )}
-                        </label>
-                      )
-                    }
-
-                    const isNum = prop.type === 'integer' || prop.type === 'number'
-                    const isSec = !isNum && isSecretKey(key)
-                    const revealed = Boolean(revealedSecrets[key])
-                    const isWide = key === 'url' || key === 'dsn' || key === 'uri' || key === 'proxy_uri' || key === 'body'
-
-                    return (
-                      <label key={`${monType}-${key}`} className={`block ${isWide ? 'sm:col-span-2' : ''}`}>
-                        <span className="mb-1 block text-[11px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                          <code className="font-mono-num">{labelText}</code>
-                        </span>
-                        <div className="relative flex items-center">
-                          <input
-                            type={isNum ? 'number' : isSec && !revealed ? 'password' : 'text'}
-                            step={prop.type === 'number' ? 'any' : undefined}
-                            value={String(val ?? '')}
-                            onChange={(e) => setConfigDraft((prev) => ({ ...prev, [key]: e.target.value }))}
-                            placeholder={
-                              editingMonitor && isSec
-                                ? '保留脱敏值将维持现有密钥'
-                                : prop.default !== undefined
-                                  ? String(prop.default)
-                                  : prop.description || ''
-                            }
-                            className={`font-mono-num w-full rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--accent)] ${isSec ? 'pr-9' : ''}`}
-                            style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                          />
-                          {isSec && (
-                            <button
-                              type="button"
-                              onClick={() => setRevealedSecrets((prev) => ({ ...prev, [key]: !revealed }))}
-                              className="absolute right-2 cursor-pointer p-1"
-                              style={{ color: 'var(--ink-muted)' }}
-                            >
-                              {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                            </button>
-                          )}
-                        </div>
-                        {prop.description && (
-                          <span className="mt-0.5 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                            {prop.description}
-                          </span>
-                        )}
-                      </label>
-                    )
-                  },
-                )}
-              </div>
-
-              {/* Scheduling & thresholds */}
-              <div className="space-y-2.5">
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                  调度与防抖阈值
-                </span>
-                <div className="surface-elevated grid grid-cols-2 gap-3 p-3.5 sm:grid-cols-4">
+                {/* 2. Essential fields only */}
+                <div className="space-y-3">
                   <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>探测周期 (秒)</span>
+                    <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      名称 *
+                    </span>
                     <input
-                      type="number"
-                      min={5}
-                      value={monInterval}
-                      onChange={(e) => setMonInterval(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                      required
+                      value={monName}
+                      onChange={(e) => setMonName(e.target.value)}
+                      placeholder={`例如：我的${protoMeta.shortLabel}`}
+                      className="w-full rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
+                      style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
                     />
                   </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>超时 (ms)</span>
-                    <input
-                      type="number"
-                      min={500}
-                      value={monTimeout}
-                      onChange={(e) => setMonTimeout(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>失败防抖次数</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={monMaxRetries}
-                      onChange={(e) => setMonMaxRetries(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>恢复确认次数</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={monRecoveryThreshold}
-                      onChange={(e) => setMonRecoveryThreshold(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>重试间隔 (秒)</span>
-                    <input
-                      type="number"
-                      min={5}
-                      value={monRetryInterval}
-                      onChange={(e) => setMonRetryInterval(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>延迟预警 (ms)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={monLatencyWarn}
-                      onChange={(e) => setMonLatencyWarn(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>TLS 预警 (天)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={monTlsWarn}
-                      onChange={(e) => setMonTlsWarn(e.target.value)}
-                      className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                      style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                    />
-                  </label>
+
                   {monType === 'heartbeat' ? (
-                    <label className="block">
-                      <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>心跳宽限 (秒)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={monGrace}
-                        onChange={(e) => setMonGrace(e.target.value)}
-                        className="font-mono-num w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                      />
-                    </label>
-                  ) : (
-                    <label className="block">
-                      <span className="mb-1 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>标签 (逗号分隔)</span>
-                      <input
-                        value={monTags}
-                        onChange={(e) => setMonTags(e.target.value)}
-                        placeholder="core, api"
-                        className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
-                        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                      />
-                    </label>
-                  )}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                          允许延迟上报（秒）
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={monGrace}
+                          onChange={(e) => setMonGrace(e.target.value)}
+                          className="w-full rounded-lg px-3 py-2 text-xs outline-none"
+                          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                        />
+                        <span className="mt-0.5 block text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                          超过“周期 + 此时间”未收到心跳则告警
+                        </span>
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                          期望心跳周期（秒）
+                        </span>
+                        <input
+                          type="number"
+                          min={5}
+                          value={monInterval}
+                          onChange={(e) => setMonInterval(e.target.value)}
+                          className="w-full rounded-lg px-3 py-2 text-xs outline-none"
+                          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                        />
+                      </label>
+                    </div>
+                  ) : basicProps.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {basicProps.map(renderField)}
+                    </div>
+                  ) : null}
                 </div>
-                <div className="flex flex-wrap items-center gap-4 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                  <label className="flex cursor-pointer items-center gap-2">
-                    <input type="checkbox" checked={monEnabled} onChange={(e) => setMonEnabled(e.target.checked)} />
-                    创建后立即启用调度
-                  </label>
-                  {user.role === 'admin' && (
-                    <label className="flex cursor-pointer items-center gap-2">
-                      <input type="checkbox" checked={monShared} onChange={(e) => setMonShared(e.target.checked)} />
-                      全局共享（只读可见）
-                    </label>
-                  )}
-                </div>
-                <input
-                  value={monDesc}
-                  onChange={(e) => setMonDesc(e.target.value)}
-                  placeholder="可选备注描述..."
-                  className="w-full rounded-lg px-3 py-2 text-xs outline-none"
-                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
-                />
-              </div>
-            </div>
 
-            <div
-              className="hairline-t flex items-center justify-between gap-3 px-5 py-3.5"
-              style={{ background: 'var(--bg-elevated)' }}
-            >
-              <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                {monType === 'heartbeat' && !editingMonitor
-                  ? '创建后将弹出一次性推送 URL，请及时复制保存'
-                  : '保存后调度器将自动热重载'}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="secondary" size="sm" onClick={() => setMonitorModalOpen(false)}>
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={savingMonitor || capUnavailable || capNoPerm}
+                {/* 3. Progressive disclosure: Advanced settings */}
+                <div
+                  className="overflow-hidden rounded-xl"
+                  style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated)' }}
                 >
-                  {savingMonitor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                  {editingMonitor ? '保存修改' : '创建监控项'}
-                </Button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-[var(--bg-hover)]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="text-xs font-medium" style={{ color: 'var(--ink-primary)' }}>
+                        高级设置
+                      </span>
+                      <span className="truncate text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                        {summaryText}
+                      </span>
+                    </div>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 transition-transform ${showAdvanced ? 'rotate-180' : ''}`}
+                      style={{ color: 'var(--ink-muted)' }}
+                    />
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="hairline-t space-y-4 px-3.5 py-3.5">
+                      {/* Detection frequency & alerts */}
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                          频率与告警
+                        </div>
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                          {monType !== 'heartbeat' && (
+                            <label className="block">
+                              <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>检测间隔（秒）</span>
+                              <input
+                                type="number"
+                                min={5}
+                                value={monInterval}
+                                onChange={(e) => setMonInterval(e.target.value)}
+                                className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                                style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                              />
+                            </label>
+                          )}
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>超时（毫秒）</span>
+                            <input
+                              type="number"
+                              min={500}
+                              value={monTimeout}
+                              onChange={(e) => setMonTimeout(e.target.value)}
+                              className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>失败几次告警</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={monMaxRetries}
+                              onChange={(e) => setMonMaxRetries(e.target.value)}
+                              className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>恢复确认次数</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={monRecoveryThreshold}
+                              onChange={(e) => setMonRecoveryThreshold(e.target.value)}
+                              className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>重试间隔（秒）</span>
+                            <input
+                              type="number"
+                              min={5}
+                              value={monRetryInterval}
+                              onChange={(e) => setMonRetryInterval(e.target.value)}
+                              className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>延迟预警（毫秒）</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={monLatencyWarn}
+                              onChange={(e) => setMonLatencyWarn(e.target.value)}
+                              className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Protocol-specific advanced options */}
+                      {advancedProps.length > 0 && (
+                        <div className="hairline-t space-y-2 pt-3">
+                          <div className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                            {protoMeta.shortLabel} 高级参数
+                          </div>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            {advancedProps.map(renderField)}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Organization & metadata */}
+                      <div className="hairline-t space-y-2.5 pt-3">
+                        <div className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                          分类与备注
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>节点</span>
+                            <select
+                              value={monNodeId}
+                              onChange={(e) => setMonNodeId(e.target.value)}
+                              className="w-full cursor-pointer rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            >
+                              <option value="">不指定</option>
+                              {nodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>分组</span>
+                            <select
+                              value={monGroupId}
+                              onChange={(e) => setMonGroupId(e.target.value)}
+                              className="w-full cursor-pointer rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            >
+                              <option value="">不分组</option>
+                              {groups.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-[11px]" style={{ color: 'var(--ink-secondary)' }}>标签</span>
+                            <input
+                              value={monTags}
+                              onChange={(e) => setMonTags(e.target.value)}
+                              placeholder="逗号分隔"
+                              className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                              style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                            />
+                          </label>
+                        </div>
+                        <input
+                          value={monDesc}
+                          onChange={(e) => setMonDesc(e.target.value)}
+                          placeholder="备注说明（可选）"
+                          className="w-full rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                          style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', color: 'var(--ink-primary)' }}
+                        />
+                        <div className="flex flex-wrap items-center gap-4 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input type="checkbox" checked={monEnabled} onChange={(e) => setMonEnabled(e.target.checked)} />
+                            保存后立即启用
+                          </label>
+                          {user.role === 'admin' && (
+                            <label className="flex cursor-pointer items-center gap-2">
+                              <input type="checkbox" checked={monShared} onChange={(e) => setMonShared(e.target.checked)} />
+                              共享给所有成员（只读）
+                            </label>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          </form>
-        </div>
-      )}
+
+              {/* Footer */}
+              <div
+                className="hairline-t flex items-center justify-between gap-3 px-5 py-3.5"
+                style={{ background: 'var(--bg-elevated)' }}
+              >
+                <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                  {monType === 'heartbeat' && !editingMonitor
+                    ? '创建后会生成专用上报链接'
+                    : '保存后立即生效'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="secondary" size="sm" onClick={() => setMonitorModalOpen(false)}>
+                    取消
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={savingMonitor || capUnavailable || capNoPerm}
+                  >
+                    {savingMonitor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                    {editingMonitor ? '保存' : '创建'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
+        )
+      })()}
 
       {/* Confirm Delete Modal */}
       {deleteTarget && (
