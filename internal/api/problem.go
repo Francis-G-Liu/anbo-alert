@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -69,6 +70,7 @@ func WriteDomainError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, domain.ErrNotImplemented):
 		WriteProblem(w, r, http.StatusNotImplemented, "not_implemented", "Not Implemented", err.Error())
 	default:
+		log.Printf("internal error on %s %s: %v", r.Method, r.URL.Path, err)
 		WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "Internal Server Error", "an unexpected internal error occurred")
 	}
 }

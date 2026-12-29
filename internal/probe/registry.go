@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -62,7 +63,13 @@ func (r *Registry) Validate(t domain.MonitorType, raw json.RawMessage) error {
 	if t == domain.TypeDocker && !r.opts.EnableDocker {
 		return fmt.Errorf("%w: docker probe is disabled (set ANBO_ENABLE_DOCKER_PROBE=true)", domain.ErrProbeUnavailable)
 	}
-	return p.ValidateConfig(raw)
+	if err := p.ValidateConfig(raw); err != nil {
+		if errors.Is(err, domain.ErrInvalidInput) || errors.Is(err, domain.ErrProbeUnavailable) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
+	}
+	return nil
 }
 
 // Run executes the probe for the specified monitor type and config.

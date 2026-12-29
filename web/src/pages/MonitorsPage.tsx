@@ -239,6 +239,22 @@ function serializeConfigDraft(
     out[key] = str
   }
 
+  if (cap.type === 'http') {
+    const rawUrl = String(out.url ?? '').trim()
+    if (rawUrl && !/^https?:\/\//i.test(rawUrl)) {
+      return { config: {}, error: '「检测网址」需要以 http:// 或 https:// 开头' }
+    }
+  }
+  if (cap.type === 'websocket') {
+    const rawUrl = String(out.url ?? '').trim()
+    if (rawUrl && !/^wss?:\/\//i.test(rawUrl)) {
+      return { config: {}, error: '「检测网址」需要以 ws:// 或 wss:// 开头' }
+    }
+  }
+  if (cap.type === 'clash_proxy' && !out.proxy && !String(out.proxy_uri ?? '').trim()) {
+    return { config: {}, error: '请填写「节点分享链接」或高级参数中的「节点 YAML/JSON 配置」' }
+  }
+
   return { config: out }
 }
 
