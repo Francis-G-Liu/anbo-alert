@@ -6,7 +6,7 @@ struct OverviewView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 12) {
                     heroCard
                     kpiGrid
                     if state.openIncidentsCount > 0 {
@@ -15,8 +15,8 @@ struct OverviewView: View {
                     nodesSection
                     recentEventsSection
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
             }
             .scrollContentBackground(.hidden)
             .navigationTitle("Anbo Alert")
@@ -92,30 +92,29 @@ struct OverviewView: View {
 
     private var kpiGrid: some View {
         let sum = state.summary
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-            kpiTile(title: "在线", value: "\(sum?.up ?? 0)", icon: "checkmark.shield.fill", color: StatusStyle.color(for: "up"))
-            kpiTile(title: "降级", value: "\(sum?.degraded ?? 0)", icon: "exclamationmark.shield.fill", color: StatusStyle.color(for: "degraded"))
-            kpiTile(title: "离线", value: "\(sum?.down ?? 0)", icon: "xmark.shield.fill", color: StatusStyle.color(for: "down"))
-            kpiTile(title: "未恢复告警", value: "\(sum?.open_incidents ?? 0)", icon: "bell.badge.fill", color: (sum?.open_incidents ?? 0) > 0 ? StatusStyle.color(for: "down") : .secondary)
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            kpiTile(title: "在线", value: "\(sum?.up ?? 0)", icon: "checkmark.circle.fill", color: StatusStyle.color(for: "up"))
+            kpiTile(title: "降级", value: "\(sum?.degraded ?? 0)", icon: "exclamationmark.circle.fill", color: StatusStyle.color(for: "degraded"))
+            kpiTile(title: "离线", value: "\(sum?.down ?? 0)", icon: "xmark.circle.fill", color: StatusStyle.color(for: "down"))
+            kpiTile(title: "告警", value: "\(sum?.open_incidents ?? 0)", icon: "bell.badge.fill", color: (sum?.open_incidents ?? 0) > 0 ? StatusStyle.color(for: "down") : .secondary)
         }
     }
 
     private func kpiTile(title: String, value: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(color)
-                Spacer()
-                Text(value)
-                    .font(.title.weight(.bold).monospacedDigit())
-            }
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(color)
+            Text(value)
+                .font(.title3.weight(.bold).monospacedDigit())
             Text(title)
-                .font(.caption.weight(.medium))
+                .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
         }
-        .padding(15)
-        .liquidCard(cornerRadius: 20, tint: color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .liquidCard(cornerRadius: 15, tint: color)
     }
 
     private var activeIncidentsBanner: some View {

@@ -87,46 +87,49 @@ struct AuroraBackdrop: View {
     @State private var drift = false
 
     var body: some View {
-        ZStack {
-            if scheme == .dark {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.03, green: 0.05, blue: 0.09),
-                        Color(red: 0.04, green: 0.07, blue: 0.12),
-                        Color(red: 0.02, green: 0.04, blue: 0.07),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            } else {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.93, green: 0.96, blue: 0.99),
-                        Color(red: 0.95, green: 0.97, blue: 0.98),
-                        Color(red: 0.91, green: 0.94, blue: 0.99),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+        Group {
+        if scheme == .dark {
+            ZStack {
+                Color(red: 0.025, green: 0.03, blue: 0.05)
+                // Crisp subtle radial glow — rich obsidian instead of murky washed grey
+                Circle()
+                    .fill(Color(red: 0.04, green: 0.72, blue: 0.48).opacity(drift ? 0.16 : 0.12))
+                    .frame(width: 320, height: 320)
+                    .blur(radius: 100)
+                    .offset(x: drift ? -90 : -130, y: drift ? -260 : -310)
+                Circle()
+                    .fill(Color(red: 0.18, green: 0.48, blue: 0.96).opacity(drift ? 0.15 : 0.11))
+                    .frame(width: 300, height: 300)
+                    .blur(radius: 105)
+                    .offset(x: drift ? 130 : 100, y: drift ? 120 : 60)
+                Circle()
+                    .fill(Color(red: 0.48, green: 0.28, blue: 0.96).opacity(0.10))
+                    .frame(width: 280, height: 280)
+                    .blur(radius: 110)
+                    .offset(x: -40, y: 340)
             }
-
-            Circle()
-                .fill(Color(red: 0.06, green: 0.78, blue: 0.52).opacity(scheme == .dark ? 0.24 : 0.20))
-                .frame(width: 340, height: 340)
-                .blur(radius: 90)
-                .offset(x: drift ? -110 : -150, y: drift ? -240 : -300)
-
-            Circle()
-                .fill(Color(red: 0.22, green: 0.62, blue: 0.98).opacity(scheme == .dark ? 0.22 : 0.18))
-                .frame(width: 320, height: 320)
-                .blur(radius: 95)
-                .offset(x: drift ? 150 : 120, y: drift ? -80 : -140)
-
-            Circle()
-                .fill(Color(red: 0.54, green: 0.36, blue: 0.98).opacity(scheme == .dark ? 0.18 : 0.13))
-                .frame(width: 300, height: 300)
-                .blur(radius: 100)
-                .offset(x: drift ? -60 : 40, y: drift ? 280 : 340)
+        } else {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.94, green: 0.96, blue: 0.99),
+                        Color(red: 0.96, green: 0.97, blue: 0.99),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                Circle()
+                    .fill(Color(red: 0.06, green: 0.78, blue: 0.52).opacity(0.16))
+                    .frame(width: 320, height: 320)
+                    .blur(radius: 95)
+                    .offset(x: -110, y: -260)
+                Circle()
+                    .fill(Color(red: 0.22, green: 0.62, blue: 0.98).opacity(0.14))
+                    .frame(width: 300, height: 300)
+                    .blur(radius: 95)
+                    .offset(x: 130, y: 120)
+            }
+        }
         }
         .ignoresSafeArea()
         .onAppear {
@@ -141,51 +144,61 @@ struct AuroraBackdrop: View {
 
 struct LiquidCardModifier: ViewModifier {
     @Environment(\.colorScheme) private var scheme
-    var cornerRadius: CGFloat = 22
+    var cornerRadius: CGFloat = 18
     var tint: Color? = nil
     var interactive: Bool = false
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(glassStyle, in: shape)
-        } else {
-            content
-                .background {
-                    ZStack {
-                        shape.fill(.ultraThinMaterial)
-                        if let tint {
-                            shape.fill(tint.opacity(scheme == .dark ? 0.12 : 0.08))
-                        }
-                        shape.strokeBorder(
+        // High-density Utility Glass: razor-sharp hairline border + subtle tint,
+        // avoiding murky over-blurred stacking on data cards per iOS 26 HIG.
+        content
+            .background {
+                ZStack {
+                    shape.fill(scheme == .dark ? Color(red: 0.075, green: 0.09, blue: 0.125).opacity(0.78) : Color.white.opacity(0.78))
+                    shape.fill(.thinMaterial).opacity(0.35)
+                    if let tint {
+                        shape.fill(
                             LinearGradient(
-                                colors: [
-                                    Color.white.opacity(scheme == .dark ? 0.30 : 0.85),
-                                    Color.white.opacity(scheme == .dark ? 0.06 : 0.25),
-                                    Color.white.opacity(scheme == .dark ? 0.14 : 0.50),
-                                ],
+                                colors: [tint.opacity(scheme == .dark ? 0.14 : 0.09), tint.opacity(0.02)],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.8
+                            )
                         )
                     }
-                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06), radius: 14, y: 6)
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(scheme == .dark ? 0.18 : 0.90),
+                                Color.white.opacity(scheme == .dark ? 0.05 : 0.35),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
                 }
-        }
+            }
+            .clipShape(shape)
     }
+}
 
-    @available(iOS 26.0, *)
-    private var glassStyle: Glass {
-        var g = Glass.regular
-        if let tint {
-            g = g.tint(tint.opacity(0.18))
+struct LiquidPanelModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    var cornerRadius: CGFloat = 26
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background {
+                shape.fill(.ultraThinMaterial)
+                    .overlay {
+                        shape.strokeBorder(Color.white.opacity(scheme == .dark ? 0.22 : 0.7), lineWidth: 0.8)
+                    }
+            }
         }
-        if interactive {
-            g = g.interactive()
-        }
-        return g
     }
 }
 
@@ -223,8 +236,12 @@ struct LiquidPillModifier: ViewModifier {
 }
 
 extension View {
-    func liquidCard(cornerRadius: CGFloat = 22, tint: Color? = nil, interactive: Bool = false) -> some View {
+    func liquidCard(cornerRadius: CGFloat = 18, tint: Color? = nil, interactive: Bool = false) -> some View {
         modifier(LiquidCardModifier(cornerRadius: cornerRadius, tint: tint, interactive: interactive))
+    }
+
+    func liquidPanel(cornerRadius: CGFloat = 26) -> some View {
+        modifier(LiquidPanelModifier(cornerRadius: cornerRadius))
     }
 
     func liquidPill(tint: Color? = nil, interactive: Bool = false) -> some View {
