@@ -447,7 +447,7 @@ function cleanDefaultsPayload(d: BarkDefaults): BarkDefaults {
     level: d.level || 'active',
     volume: typeof d.volume === 'number' ? Math.max(0, Math.min(10, Math.round(d.volume))) : 5,
     call: d.call ? 1 : 0,
-    sound: d.sound || undefined,
+    sound: d.sound?.trim() || undefined,
     soundUrl: d.soundUrl?.trim() || undefined,
     icon: d.icon?.trim() || undefined,
     image: d.image?.trim() || undefined,
@@ -532,6 +532,7 @@ export function BarkPage({ user }: { user: User }) {
   // Shared backend data
   const [catalog, setCatalog] = useState<NormalizedCatalog>(() => normalizeCatalog(null))
   const [channels, setChannels] = useState<BarkChannel[]>([])
+  const [customSoundMode, setCustomSoundMode] = useState(false)
   const [rules, setRules] = useState<AlertRule[]>([])
   const [logs, setLogs] = useState<NotificationLog[]>([])
   const [groups, setGroups] = useState<Group[]>([])
@@ -1785,19 +1786,47 @@ export function BarkPage({ user }: { user: User }) {
                       </div>
 
                       <div className="sm:col-span-6">
-                        <FieldLabel label={`提示铃声（共 ${catalog.sounds.length} 种）`} mono="sound" />
-                        <select
-                          value={defaults.sound || 'alarm'}
-                          onChange={(e) => updateDefault('sound', e.target.value)}
-                          className="font-mono-num h-[42px] w-full cursor-pointer rounded-lg px-3 text-[12.5px] outline-none"
-                          style={inputStyle}
-                        >
-                          {catalog.sounds.map((s) => (
-                            <option key={s.name} value={s.name}>
-                              {s.name} {s.label && s.label.toLowerCase() !== s.name.toLowerCase() ? `· ${s.label}` : ''}
-                            </option>
-                          ))}
-                        </select>
+                        <FieldLabel label={`提示铃声（共 ${catalog.sounds.length} 种 + 自定义）`} mono="sound" />
+                        {(() => {
+                          const currentSound = defaults.sound || 'alarm'
+                          const isPreset = catalog.sounds.some((s) => s.name === currentSound)
+                          const showCustom = customSoundMode || !isPreset
+                          return (
+                            <div className="space-y-2">
+                              <select
+                                value={showCustom ? '__custom__' : currentSound}
+                                onChange={(e) => {
+                                  const v = e.target.value
+                                  if (v === '__custom__') {
+                                    setCustomSoundMode(true)
+                                    if (isPreset) updateDefault('sound', '')
+                                  } else {
+                                    setCustomSoundMode(false)
+                                    updateDefault('sound', v)
+                                  }
+                                }}
+                                className="font-mono-num h-[42px] w-full cursor-pointer rounded-lg px-3 text-[12.5px] outline-none"
+                                style={inputStyle}
+                              >
+                                {catalog.sounds.map((s) => (
+                                  <option key={s.name} value={s.name}>
+                                    {s.name} {s.label && s.label.toLowerCase() !== s.name.toLowerCase() ? `· ${s.label}` : ''}
+                                  </option>
+                                ))}
+                                <option value="__custom__">自定义音色…</option>
+                              </select>
+                              {showCustom && (
+                                <input
+                                  value={defaults.sound ?? ''}
+                                  onChange={(e) => updateDefault('sound', e.target.value)}
+                                  placeholder="输入自定义音色名，如 my_alert 或 my_alert.caf（需先在 Bark App 上传）"
+                                  className="font-mono-num w-full rounded-lg px-3 py-2 text-[12px] outline-none focus:border-[var(--accent)]"
+                                  style={inputStyle}
+                                />
+                              )}
+                            </div>
+                          )
+                        })()}
                       </div>
                     </div>
 

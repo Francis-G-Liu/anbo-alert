@@ -251,6 +251,56 @@ export function AccountModal({
                   </div>
                 </div>
               )}
+
+              {(() => {
+                const basePath = (window as any).__ANBO_BASE_PATH__ || ''
+                const mcpUrl = `${window.location.origin}${basePath}/mcp`
+                const tokenPlaceholder = createdKeyToken || '<你的 anbo_ API Key>'
+                const snippet = JSON.stringify(
+                  {
+                    mcpServers: {
+                      'anbo-alert': {
+                        url: mcpUrl,
+                        headers: {
+                          Authorization: `Bearer ${tokenPlaceholder}`,
+                        },
+                      },
+                    },
+                  },
+                  null,
+                  2,
+                )
+                return (
+                  <div className="surface-elevated space-y-2 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          AI MCP 接入配置
+                        </div>
+                        <div className="font-mono-num mt-0.5 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                          Streamable HTTP：{mcpUrl}
+                        </div>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          navigator.clipboard.writeText(snippet)
+                          toast.push('MCP 配置已复制')
+                        }}
+                      >
+                        <Copy className="h-3 w-3" /> 复制 JSON
+                      </Button>
+                    </div>
+                    <pre
+                      className="font-mono-num overflow-x-auto rounded-lg p-2.5 text-[10.5px] leading-relaxed"
+                      style={{ background: 'var(--bg-surface)', color: 'var(--ink-secondary)', border: '1px solid var(--border-subtle)' }}
+                    >
+                      {snippet}
+                    </pre>
+                  </div>
+                )
+              })()}
               {keys.map((k) => (
                 <div key={k.id} className="surface-elevated flex items-center justify-between gap-3 p-3">
                   <div>

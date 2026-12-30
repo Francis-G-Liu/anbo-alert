@@ -39,6 +39,8 @@ type Server struct {
 	authLim      *ipRateLimiter
 	heartbeatLim *ipRateLimiter
 	testPushLim  *ipRateLimiter
+
+	apiRouter chi.Router
 }
 
 // NewServer constructs an API Server instance.
@@ -80,8 +82,8 @@ func (s *Server) Router() http.Handler {
 		r.Use(cors.Handler(cors.Options{
 			AllowedOrigins:   s.cfg.CORSAllowedOrigins,
 			AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-			AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Last-Event-ID"},
-			ExposedHeaders:   []string{"ETag", "X-Request-ID"},
+			AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Last-Event-ID", "Mcp-Session-Id", "MCP-Protocol-Version"},
+			ExposedHeaders:   []string{"ETag", "X-Request-ID", "Mcp-Session-Id"},
 			AllowCredentials: true,
 			MaxAge:           300,
 		}))
@@ -91,9 +93,13 @@ func (s *Server) Router() http.Handler {
 	r.Get("/healthz", s.handleHealthz)
 	r.Get("/readyz", s.handleReadyz)
 
+	// Built-in stateless MCP Streamable HTTP endpoint (authenticated via API Key / Bearer JWT)
+	r.Route("/mcp", s.registerMCPRoutes)
+
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/meta", s.handleMeta)
 		r.Get("/openapi.json", s.handleOpenAPI)
+		r.Route("/mcp", s.registerMCPRoutes)
 
 		// Passive heartbeat endpoint (authenticated by secret token in path)
 		r.With(s.limitByIP(s.heartbeatLim)).Get("/heartbeat/{token}", s.handlePassiveHeartbeat)
@@ -305,6 +311,7 @@ func (s *Server) Router() http.Handler {
 				}
 				http.NotFound(w, r)
 			})
+			s.apiRouter = r
 			return s.wrapBasePath(r)
 		}
 	}
@@ -318,6 +325,7 @@ func (s *Server) Router() http.Handler {
 		http.NotFound(w, r)
 	})
 
+	s.apiRouter = r
 	return s.wrapBasePath(r)
 }
 
@@ -376,6 +384,7 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 		"protocols_count":      len(domain.AllMonitorTypes),
 		"deep_link_scheme":     "anboalert://",
 		"openapi_url":          "/api/v1/openapi.json",
+		"mcp_url":              "/mcp",
 		"min_ios_version":      "1.0.0",
 	})
 }
